@@ -1,0 +1,26 @@
+import { Controller, Get, Headers, UseGuards } from '@nestjs/common';
+import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import { Role } from '../common/constants/role';
+import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
+import { RolesGuard } from '../common/guards/roles.guard';
+import { Roles } from '../common/decorators/roles.decorator';
+import { DashboardService } from './dashboard.service';
+import { CurrentUser } from '../common/decorators/current-user.decorator';
+import type { JwtPayloadUser } from '../common/decorators/current-user.decorator';
+
+@ApiTags('dashboard')
+@ApiBearerAuth()
+@UseGuards(JwtAuthGuard, RolesGuard)
+@Roles(Role.ADMIN)
+@Controller('dashboard')
+export class DashboardController {
+  constructor(private readonly dashboard: DashboardService) {}
+
+  @Get('summary')
+  summary(
+    @Headers('x-branch-id') branchHeader: string | undefined,
+    @CurrentUser() user: JwtPayloadUser,
+  ) {
+    return this.dashboard.summary(branchHeader ?? null, user);
+  }
+}

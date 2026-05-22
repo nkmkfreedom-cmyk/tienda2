@@ -1,0 +1,264 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+
+
+datasource db {
+
+
+  provider = "sqlite"
+
+
+  url      = env("DATABASE_URL")
+
+
+}
+
+
+
+enum Role {
+  ADMIN
+  CASHIER
+}
+
+enum ProductUnit {
+  UNIT
+  KG
+  LITER
+  PACK
+  BOX
+}
+
+enum MovementType {
+  IN_PURCHASE
+  IN_ADJUSTMENT
+  OUT_SALE
+  OUT_ADJUSTMENT
+  OUT_WASTE
+}
+
+enum PromotionKind {
+  BXGY_FREE
+  COMBO_FIXED
+  PERCENT_SELECTED
+  PAY_FOR_LESS
+  SCHEDULE_WINDOWS
+}
+
+enum PaymentMixType {
+  CASH
+  CARD
+  TRANSFER
+}
+
+enum SaleStatus {
+  COMPLETED
+  VOIDED
+}
+
+model Branch {
+  id        String   @id @default(cuid())
+  name      String
+  address   String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  users               User[]
+  categories          Category[]
+  products            Product[]
+  promotions          Promotion[]
+  sales               Sale[]
+  inventoryMovements  InventoryMovement[]
+  cashRegisterShifts  CashRegisterShift[]
+  auditLogs           AuditLog[]
+}
+
+model User {
+  id           String    @id @default(cuid())
+  email        String    @unique
+  passwordHash String
+  role         Role      @default(CASHIER)
+  fullName     String?
+  branchId     String?
+  branch       Branch?   @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  active       Boolean   @default(true)
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  salesAsCashier Sale[]               @relation("SaleCashier")
+  shifts         CashRegisterShift[]
+  audits         AuditLog[]
+}
+
+model Category {
+  id        String    @id @default(cuid())
+  branchId  String
+  branch    Branch    @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  name      String
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  products Product[]
+
+  @@unique([branchId, name])
+}
+
+model Product {
+  id         String       @id @default(cuid())
+  branchId   String
+  branch     Branch       @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  sku        String
+  barcode    String?
+  name       String
+  salePrice  Decimal
+  costPrice  Decimal
+  stock      Decimal @default(0)
+  unit       ProductUnit  @default(UNIT)
+  brand      String?
+  categoryId String?
+  category   Category?    @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  active     Boolean      @default(true)
+  minStock   Decimal @default(0)
+  createdAt  DateTime     @default(now())
+  updatedAt  DateTime     @updatedAt
+
+  movements InventoryMovement[]
+  saleItems SaleItem[]
+
+  @@unique([branchId, sku])
+  @@index([branchId, barcode])
+  @@index([branchId, name])
+}
+
+model InventoryMovement {
+  id                  String       @id @default(cuid())
+  branchId            String
+  branch              Branch       @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  productId           String
+  product             Product      @relation(fields: [productId], references: [id], onDelete: Cascade)
+  type                MovementType
+  quantity            Decimal
+  /** Costo total facturado de la entrada (solo entradas por compra). */
+  movementCostTotal   Decimal?
+  note                String?
+  reference           String?
+  createdById         String?
+  createdAt           DateTime     @default(now())
+
+  @@index([branchId, productId])
+  @@index([branchId, createdAt])
+}
+
+model Promotion {
+  id          String         @id @default(cuid())
+  branchId    String
+  branch      Branch         @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  name        String
+  description String?
+  kind        PromotionKind
+  priority    Int            @default(100)
+  active      Boolean        @default(true)
+  startsAt    DateTime
+  endsAt      DateTime
+  ruleJson    Json
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+
+  applied PromotionApplication[]
+
+  @@index([branchId, active, startsAt, endsAt])
+}
+
+model PromotionApplication {
+  id            String    @id @default(cuid())
+  saleId        String
+  sale          Sale      @relation(fields: [saleId], references: [id], onDelete: Cascade)
+  promotionId   String
+  promotion     Promotion @relation(fields: [promotionId], references: [id], onDelete: Restrict)
+  label         String
+  discountTotal Decimal
+}
+
+model Sale {
+  id                   String                   @id @default(cuid())
+  branchId             String
+  branch               Branch                   @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  cashierId            String
+  cashier              User                     @relation("SaleCashier", fields: [cashierId], references: [id], onDelete: Restrict)
+  status               SaleStatus               @default(COMPLETED)
+  subtotalCatalog      Decimal
+  discountPromotions   Decimal @default(0)
+  manualDiscount       Decimal @default(0)
+  subtotalAfterDisc    Decimal
+  taxTotal             Decimal @default(0)
+  total                Decimal
+  profit               Decimal
+  costSold             Decimal
+  paymentsJson         Json
+  mixedPayments        MixedPayment[]
+  note                 String?
+  createdAt            DateTime                 @default(now())
+
+  items        SaleItem[]
+  applications PromotionApplication[]
+
+  @@index([branchId, createdAt])
+  @@index([cashierId])
+}
+
+model SaleItem {
+  id              String    @id @default(cuid())
+  saleId          String
+  sale            Sale      @relation(fields: [saleId], references: [id], onDelete: Cascade)
+  productId       String
+  product         Product   @relation(fields: [productId], references: [id], onDelete: Restrict)
+  quantity        Decimal
+  unitCatalog     Decimal
+  lineSubtotal    Decimal
+  discountShare   Decimal @default(0)
+  lineTotal       Decimal
+  costUnitAtSale  Decimal
+  lineCost        Decimal
+  promotionsMeta  Json?
+
+  @@index([productId])
+}
+
+model MixedPayment {
+  id       String           @id @default(cuid())
+  saleId   String
+  sale     Sale             @relation(fields: [saleId], references: [id], onDelete: Cascade)
+  kind     PaymentMixType
+  amount   Decimal
+}
+
+model CashRegisterShift {
+  id               String    @id @default(cuid())
+  branchId         String
+  branch           Branch    @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  openedById       String
+  openedBy         User      @relation(fields: [openedById], references: [id], onDelete: Restrict)
+  openedAt         DateTime  @default(now())
+  closedAt         DateTime?
+  openingFloatCash Decimal @default(0)
+  closingNote      String?
+
+  @@index([branchId, openedAt])
+}
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  branchId   String?
+  branch     Branch?  @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  userId     String?
+  user       User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  action     String
+  entityType String
+  entityId   String?
+  payload    Json?
+  createdAt  DateTime @default(now())
+
+  @@index([createdAt])
+}
+
