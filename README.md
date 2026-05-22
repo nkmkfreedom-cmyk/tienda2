@@ -24,7 +24,7 @@ comenzar/
 |------|-------------|
 | Inventario | Productos con SKU/código de barras, categorías, stock mínimo, movimientos, alertas |
 | POS | Carrito, búsqueda, pagos (efectivo/tarjeta/transferencia/mixto), cambio y ganancia por venta |
-| Promociones | Motor JSON con tipos BXGY, combo fijo, % en selección, N×M y ventanas fecha/hora/día |
+| Promociones | Motor JSON con tipos BXGY, combo fijo, % en selección, N×M y ventanas fecha/hora/día; opciones **maxCombinationsPerSale** y **suppressIfPromotionIds** en `ruleJson`; en caja se puede enviar **`excludedPromotionIds`** para no aplicar promos mal configuradas |
 | Finanzas | Resúmenes diarios/mensuales, CSV (Excel-compatible); **ticket** imprimible desde caja y desde historial (ventana emergente del navegador) |
 | Usuarios | JWT, roles ADMIN / CAJERO; alta (**POST**) y **edición/desactivación** (**PATCH**) en panel admin |
 | Extra | Auditoría, cierre de caja (turno), modo oscuro y atajos en el cliente |

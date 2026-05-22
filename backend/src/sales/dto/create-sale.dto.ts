@@ -1,5 +1,6 @@
 ﻿import { Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
   IsArray,
   IsNumber,
   IsOptional,
@@ -35,4 +36,14 @@ export class CreateSaleDto {
   @IsString()
   @MaxLength(500)
   note?: string;
+
+  @ApiPropertyOptional({
+    description: 'IDs de promociones que no deben aplicarse en esta venta (caja).',
+    type: [String],
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(64)
+  @IsString({ each: true })
+  excludedPromotionIds?: string[];
 }

@@ -111,7 +111,24 @@ type FormDraft = {
   sch_weekdays: number[];
   sch_hour_start: string;
   sch_hour_end: string;
+  /** BXGY / combo / pay-for-less: tope de ciclos por ticket (vacío = sin límite). */
+  maxCombinationsPerSale: string;
+  /** Esta promo no aplica si alguna de estas IDs ya generó descuento antes (prioridad alta primero). */
+  suppressIfPromotionIds: string[];
 };
+
+function mergePromotionGuardsFromRule(rule: unknown, draft: FormDraft) {
+  if (!rule || typeof rule !== 'object') return;
+  const r = rule as Record<string, unknown>;
+  const m = r.maxCombinationsPerSale;
+  draft.maxCombinationsPerSale =
+    typeof m === 'number' && Number.isFinite(m) && m >= 1
+      ? String(Math.min(9999, Math.floor(m)))
+      : '';
+  draft.suppressIfPromotionIds = Array.isArray(r.suppressIfPromotionIds)
+    ? (r.suppressIfPromotionIds as unknown[]).filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+    : [];
+}
 
 function emptyForm(now: Date): FormDraft {
   const start = new Date(now.getTime() - 60 * 60 * 1000);
@@ -141,6 +158,8 @@ function emptyForm(now: Date): FormDraft {
     sch_weekdays: [],
     sch_hour_start: '',
     sch_hour_end: '',
+    maxCombinationsPerSale: '',
+    suppressIfPromotionIds: [],
   };
 }
 
@@ -167,6 +186,7 @@ function rowToForm(row: PromotionRow): FormDraft {
     extra.bx_anchor = typeof r.anchorProductId === 'string' ? r.anchorProductId : '';
     extra.bx_buy = String(r.buyQty ?? '2');
     extra.bx_free = String(r.freeQty ?? '1');
+    mergePromotionGuardsFromRule(rule, extra);
     return extra;
   }
   if (row.kind === 'COMBO_FIXED') {
@@ -180,6 +200,7 @@ function rowToForm(row: PromotionRow): FormDraft {
             productId: x.productId ?? '',
             qty: String(x.qty ?? '1'),
           }));
+    mergePromotionGuardsFromRule(rule, extra);
     return extra;
   }
   if (row.kind === 'PERCENT_SELECTED') {
@@ -190,6 +211,7 @@ function rowToForm(row: PromotionRow): FormDraft {
     extra.pct_category_ids = Array.isArray(r.categoryIds)
       ? (r.categoryIds as unknown[]).filter((x): x is string => typeof x === 'string')
       : [];
+    mergePromotionGuardsFromRule(rule, extra);
     return extra;
   }
   if (row.kind === 'PAY_FOR_LESS') {
@@ -198,6 +220,7 @@ function rowToForm(row: PromotionRow): FormDraft {
     extra.pay_product_ids = Array.isArray(r.productIds)
       ? (r.productIds as unknown[]).filter((x): x is string => typeof x === 'string')
       : [];
+    mergePromotionGuardsFromRule(rule, extra);
     return extra;
   }
   if (row.kind === 'SCHEDULE_WINDOWS') {
@@ -217,9 +240,11 @@ function rowToForm(row: PromotionRow): FormDraft {
       r.hourStart !== undefined && r.hourStart !== null ? String(r.hourStart) : '';
     extra.sch_hour_end =
       r.hourEnd !== undefined && r.hourEnd !== null ? String(r.hourEnd) : '';
+    mergePromotionGuardsFromRule(rule, extra);
     return extra;
   }
 
+  mergePromotionGuardsFromRule(rule, extra);
   return extra;
 }
 
@@ -353,6 +378,18 @@ export function PromotionsAdminPage() {
 
     try {
       const ruleJson = buildRuleJson(form.kind, form);
+      if (form.maxCombinationsPerSale.trim()) {
+        ruleJson.maxCombinationsPerSale = parseIntGt(
+          form.maxCombinationsPerSale,
+          'Máx. combinaciones por venta',
+          1,
+        );
+      }
+      if (form.suppressIfPromotionIds.length) {
+        const selfId = modal.state === 'edit' ? modal.row.id : null;
+        const ids = form.suppressIfPromotionIds.filter((id) => id !== selfId);
+        if (ids.length) ruleJson.suppressIfPromotionIds = ids;
+      }
 
       const body = {
         name: form.name.trim(),
@@ -683,6 +720,45 @@ export function PromotionsAdminPage() {
                     onChange={(e) => setForm({ ...form, priority: e.target.value })}
                     className="mt-1 w-full rounded border border-surface-border bg-surface-raised px-2 py-1.5 text-sm tabular-nums text-white"
                   />
+                </div>
+              </div>
+
+              <div className="space-y-2 rounded border border-surface-border bg-surface-raised/50 p-3">
+                <p className="text-xs font-medium text-slate-400">Condiciones extra (opcional)</p>
+                <label className="block text-xs text-slate-500">
+                  Tope de combinaciones o ciclos por venta (BXGY, combo fijo, X paga Y). Vacío = sin tope.
+                  <input
+                    type="number"
+                    min={1}
+                    step={1}
+                    placeholder="Ej. 2"
+                    value={form.maxCombinationsPerSale}
+                    onChange={(e) => setForm({ ...form, maxCombinationsPerSale: e.target.value })}
+                    className="mt-1 w-full rounded border border-surface-border bg-surface px-2 py-1.5 text-sm text-white"
+                  />
+                </label>
+                <div>
+                  <label className="text-xs text-slate-500">
+                    No aplicar si ya descuenta otra promoción (Ctrl+clic varias). Orden y prioridad importan.
+                  </label>
+                  <select
+                    multiple
+                    size={Math.min(8, Math.max(3, promotions.length))}
+                    value={form.suppressIfPromotionIds}
+                    onChange={(e) => {
+                      const opts = Array.from(e.target.selectedOptions).map((o) => o.value);
+                      setForm({ ...form, suppressIfPromotionIds: opts });
+                    }}
+                    className="mt-1 w-full rounded border border-surface-border bg-surface px-2 py-1.5 text-sm text-white"
+                  >
+                    {promotions
+                      .filter((p) => (modal.state === 'edit' ? p.id !== modal.row.id : true))
+                      .map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.name} · prio {p.priority} · {p.kind}
+                        </option>
+                      ))}
+                  </select>
                 </div>
               </div>
 

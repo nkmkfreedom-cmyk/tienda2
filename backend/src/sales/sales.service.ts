@@ -47,7 +47,12 @@ export class SalesService {
       }
 
       const promotionRows = await tx.promotion.findMany({ where: { branchId } });
-      const ev = this.engine.evaluateSync({ products, promotions: promotionRows, cart });
+      const ev = this.engine.evaluateSync({
+        products,
+        promotions: promotionRows,
+        cart,
+        excludedPromotionIds: dto.excludedPromotionIds,
+      });
 
       const subCat = ev.subtotalCatalog;
       const promoAmt = ev.discountPromotions;

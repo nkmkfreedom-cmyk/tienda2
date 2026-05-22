@@ -41,6 +41,34 @@ type RuleSchedule = {
 
 const HUNDRED = new Decimal(100);
 
+/** Metadatos opcionales en `ruleJson` (conviven con campos de la regla). */
+export function promotionRuleGuards(ruleJson: unknown): {
+  maxCombinationsPerSale: number | undefined;
+  suppressIfPromotionIds: string[];
+} {
+  if (!ruleJson || typeof ruleJson !== 'object') {
+    return { maxCombinationsPerSale: undefined, suppressIfPromotionIds: [] };
+  }
+  const o = ruleJson as Record<string, unknown>;
+  let maxCombinationsPerSale: number | undefined;
+  if (
+    typeof o.maxCombinationsPerSale === 'number' &&
+    Number.isFinite(o.maxCombinationsPerSale) &&
+    o.maxCombinationsPerSale >= 1
+  ) {
+    maxCombinationsPerSale = Math.min(9999, Math.floor(o.maxCombinationsPerSale));
+  }
+  const suppressIfPromotionIds = Array.isArray(o.suppressIfPromotionIds)
+    ? o.suppressIfPromotionIds.filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+    : [];
+  return { maxCombinationsPerSale, suppressIfPromotionIds };
+}
+
+function suppressGuardBlocks(promotion: Promotion, appliedIds: Set<string>): boolean {
+  const { suppressIfPromotionIds } = promotionRuleGuards(promotion.ruleJson);
+  return suppressIfPromotionIds.some((id) => appliedIds.has(id));
+}
+
 function cloneRemainMoney(source: Map<string, Decimal>): Map<string, Decimal> {
   return new Map([...source].map(([k, v]) => [k, v]));
 }
@@ -106,6 +134,8 @@ export class PromotionEngineService {
     promotions: Promotion[];
     cart: CartLineIn[];
     at?: Date;
+    /** IDs de promociones que la caja elige no aplicar (aunque el motor las habilitaría). */
+    excludedPromotionIds?: string[];
   }): {
     subtotalCatalog: Decimal;
     discountPromotions: Decimal;
@@ -113,6 +143,8 @@ export class PromotionEngineService {
     catalogLines: PricedCatalogLine[];
   } {
     const now = params.at ?? new Date();
+    const excluded = new Set((params.excludedPromotionIds ?? []).filter((x) => typeof x === 'string' && x.length > 0));
+    const appliedPromotionIds = new Set<string>();
 
     const qtyByPid = new Map<string, Decimal>();
     for (const row of params.cart) {
@@ -155,6 +187,7 @@ export class PromotionEngineService {
 
     const activeSorted = [...params.promotions]
       .filter((p) => this.isPromotionActiveNow(p, now))
+      .filter((p) => !excluded.has(p.id))
       .sort((a, b) => b.priority - a.priority || a.name.localeCompare(b.name));
 
     const pctPromotions = PromotionEngineService.pickPercentPromotions(activeSorted, now);
@@ -189,17 +222,26 @@ export class PromotionEngineService {
 
     // ── Fase 1: promos que alteran bundles / cantidades (secuencial por prioridad).
     for (const promo of structPromos) {
+      if (suppressGuardBlocks(promo, appliedPromotionIds)) continue;
+
       const effQtyFloor = effQtyFloorOf();
+      const { maxCombinationsPerSale } = promotionRuleGuards(promo.ruleJson);
       let d = new Decimal(0);
       switch (promo.kind as PromotionKind) {
         case 'BXGY_FREE':
-          d = this.discountBxgy(promo.ruleJson as RuleBxgy, qtyByPid, remainMoney);
+          d = this.discountBxgy(promo.ruleJson as RuleBxgy, qtyByPid, remainMoney, maxCombinationsPerSale);
           break;
         case 'COMBO_FIXED':
-          d = this.discountCombo(promo.ruleJson as RuleCombo, remainMoney, catalogLines, effQtyFloor);
+          d = this.discountCombo(
+            promo.ruleJson as RuleCombo,
+            remainMoney,
+            catalogLines,
+            effQtyFloor,
+            maxCombinationsPerSale,
+          );
           break;
         case 'PAY_FOR_LESS':
-          d = this.discountPayLess(promo.ruleJson as RulePayLess, qtyByPid, remainMoney);
+          d = this.discountPayLess(promo.ruleJson as RulePayLess, qtyByPid, remainMoney, maxCombinationsPerSale);
           break;
         default:
           break;
@@ -214,6 +256,7 @@ export class PromotionEngineService {
       if (d.gt(0)) {
         applications.push({ promotionId: promo.id, promotionName: promo.name, discount: d });
         promoRunning = promoRunning.plus(d);
+        appliedPromotionIds.add(promo.id);
 
         const targets =
           promo.kind === 'BXGY_FREE'
@@ -228,10 +271,15 @@ export class PromotionEngineService {
 
     // ── Fase 2: todas las promo de % válidas pueden actuar sobre la misma línea a la vez
     //    (los % aplicables se suman; si la suma pasa del 100% se escala proporcionalmente).
-    if (pctPromotions.length) {
+    const pctEligible = pctPromotions.filter((p) => !suppressGuardBlocks(p, appliedPromotionIds));
+    if (pctEligible.length) {
+      const pctAppsBefore = applications.length;
       promoRunning = promoRunning.plus(
-        applyAdditivePercentageBatch(pctPromotions, catalogLines, remainMoney, applications, now),
+        applyAdditivePercentageBatch(pctEligible, catalogLines, remainMoney, applications, now),
       );
+      for (let k = pctAppsBefore; k < applications.length; k++) {
+        appliedPromotionIds.add(applications[k]!.promotionId);
+      }
     }
 
     promoRunning = Decimal.min(subtotalCatalog, promoRunning);
@@ -306,6 +354,7 @@ export class PromotionEngineService {
     rule: RuleBxgy,
     qtyByPid: Map<string, Decimal>,
     remainMoney: Map<string, Decimal>,
+    maxCombinations?: number,
   ): Decimal {
     const pid = rule.anchorProductId;
 
@@ -318,7 +367,10 @@ export class PromotionEngineService {
     const free = Math.max(1, Math.floor(rule.freeQty));
     const cycle = buy + free;
     const qn = Math.max(0, q.toNumber());
-    const cycles = Math.floor(qn / cycle);
+    let cycles = Math.floor(qn / cycle);
+    if (maxCombinations !== undefined && maxCombinations >= 1) {
+      cycles = Math.min(cycles, maxCombinations);
+    }
     const rem = qn - cycles * cycle;
     const payableUnits = cycles * buy + Math.min(rem, buy);
     const freeUnits = qn - payableUnits;
@@ -334,6 +386,7 @@ export class PromotionEngineService {
     remainMoney: Map<string, Decimal>,
     catalogLines: PricedCatalogLine[],
     effQtyFloor: Map<string, number>,
+    maxCombinations?: number,
   ): Decimal {
     if (!rule.bundle?.length) return new Decimal(0);
 
@@ -352,11 +405,19 @@ export class PromotionEngineService {
       return new Decimal(0);
     }
 
+    if (maxCombinations !== undefined && maxCombinations >= 1) {
+      maxK = Math.min(maxK, maxCombinations);
+    }
+    if (maxK <= 0) {
+      return new Decimal(0);
+    }
+
     let catalogParts = new Decimal(0);
-    bundleNeed.forEach((b) => {
-      const line = catalogLines.find((l) => l.productId === b.pid)!;
+    for (const b of bundleNeed) {
+      const line = catalogLines.find((l) => l.productId === b.pid);
+      if (!line) return new Decimal(0);
       catalogParts = catalogParts.plus(line.saleUnit.mul(b.qty));
-    });
+    }
 
     const catalogMoney = catalogParts.mul(new Decimal(maxK));
     const fixedMoney = new Decimal(rule.fixedPrice).mul(new Decimal(maxK));
@@ -374,6 +435,7 @@ export class PromotionEngineService {
     rule: RulePayLess,
     qtyByPid: Map<string, Decimal>,
     remainMoney: Map<string, Decimal>,
+    maxCombinations?: number,
   ): Decimal {
     const buyQty = Math.max(1, Math.floor(rule.buyQty));
     const payQty = Math.max(0, Math.floor(rule.payQty));
@@ -389,7 +451,10 @@ export class PromotionEngineService {
       if (!rm.gt(0)) continue;
 
       const unitEq = rm.div(qty);
-      const cycles = Math.floor(q / buyQty);
+      let cycles = Math.floor(q / buyQty);
+      if (maxCombinations !== undefined && maxCombinations >= 1) {
+        cycles = Math.min(cycles, maxCombinations);
+      }
       const rem = q - cycles * buyQty;
       const payableUnits = cycles * payQty + rem;
       const freeUnits = Math.max(0, q - payableUnits);

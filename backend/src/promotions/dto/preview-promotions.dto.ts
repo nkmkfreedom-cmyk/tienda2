@@ -1,7 +1,9 @@
 ﻿import { Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
   IsArray,
   IsNumber,
+  IsOptional,
   IsString,
   MaxLength,
   MinLength,
@@ -26,4 +28,10 @@ export class PreviewPromotionsDto {
   @ValidateNested({ each: true })
   @Type(() => CartLinePreviewDto)
   lines!: CartLinePreviewDto[];
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(64)
+  @IsString({ each: true })
+  excludedPromotionIds?: string[];
 }

@@ -97,6 +97,7 @@ export class PromotionsService {
       products,
       promotions,
       cart: dto.lines,
+      excludedPromotionIds: dto.excludedPromotionIds,
     });
 
     return {

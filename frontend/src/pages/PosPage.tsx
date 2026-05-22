@@ -112,13 +112,17 @@ async function previewCart(
   lines: CartLine[],
   token: string,
   branch: string,
+  excludedPromotionIds: string[],
 ): Promise<PromoPreview> {
-  const body = {
+  const body: Record<string, unknown> = {
     lines: lines.map((r) => ({
       productId: r.productId,
       quantity: r.quantity,
     })),
   };
+  if (excludedPromotionIds.length) {
+    body.excludedPromotionIds = excludedPromotionIds;
+  }
   return apiJson<PromoPreview>(
     '/promotions/preview',
     { method: 'POST', body: JSON.stringify(body) },
@@ -144,6 +148,9 @@ export function PosPage() {
   const [cart, setCart] = useState<CartLine[]>([]);
   const [preview, setPreview] = useState<PromoPreview | null>(null);
   const [previewBusy, setPreviewBusy] = useState(false);
+  /** Promociones que el cajero excluye manualmente de esta venta (mismo criterio que el POST /sales). */
+  const [excludedPromotionIds, setExcludedPromotionIds] = useState<string[]>([]);
+  const promoNameByIdRef = useRef<Map<string, string>>(new Map());
   const [paymentLines, setPaymentLines] = useState<PaymentDraftRow[]>([newPayRow()]);
   const [manualDiscountStr, setManualDiscountStr] = useState('0');
   const [cashReceivedStr, setCashReceivedStr] = useState('');
@@ -315,8 +322,11 @@ export function PosPage() {
             setPreview(emptyPreview());
           }
         } else {
-          const pr = await previewCart(cart, token, activeBranchId);
+          const pr = await previewCart(cart, token, activeBranchId, excludedPromotionIds);
           if (!cancelled) {
+            for (const a of pr.applications) {
+              promoNameByIdRef.current.set(a.promotionId, a.promotionName);
+            }
             setError(null);
             setPreview(pr);
           }
@@ -333,7 +343,14 @@ export function PosPage() {
     return () => {
       cancelled = true;
     };
-  }, [cart, token, ready, activeBranchId]);
+  }, [cart, token, ready, activeBranchId, excludedPromotionIds]);
+
+  useEffect(() => {
+    if (cart.length === 0) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- al vaciar carrito se limpian exclusiones
+      setExcludedPromotionIds([]);
+    }
+  }, [cart.length]);
 
   function changeQty(productId: string, raw: number) {
     const q = Number(raw);
@@ -488,6 +505,7 @@ export function PosPage() {
         })),
       };
       if (cappedManualNum > 1e-8) body.manualDiscount = Number(cappedManualNum.toFixed(2));
+      if (excludedPromotionIds.length > 0) body.excludedPromotionIds = excludedPromotionIds;
 
       const sale = await apiJson<CompletedCheckout>(
         '/sales',
@@ -716,11 +734,49 @@ export function PosPage() {
         {showPreview.applications.length > 0 && (
           <ul className="space-y-1 border-t border-surface-border pt-2 text-[11px] text-slate-500">
             {showPreview.applications.map((a) => (
-              <li key={a.promotionId}>
-                {a.promotionName}: −{formatMoney(a.discount)}
+              <li key={a.promotionId} className="flex flex-wrap items-center justify-between gap-1">
+                <span>
+                  {a.promotionName}: −{formatMoney(a.discount)}
+                </span>
+                <button
+                  type="button"
+                  title="No aplicar esta promo en esta venta"
+                  className="shrink-0 text-amber-400 hover:underline"
+                  onClick={() => {
+                    promoNameByIdRef.current.set(a.promotionId, a.promotionName);
+                    setExcludedPromotionIds((prev) =>
+                      prev.includes(a.promotionId) ? prev : [...prev, a.promotionId],
+                    );
+                  }}
+                >
+                  Quitar
+                </button>
               </li>
             ))}
           </ul>
+        )}
+        {excludedPromotionIds.length > 0 && (
+          <div className="border-t border-amber-900/30 pt-2 text-[10px] text-amber-200/90">
+            <p className="mb-1 font-medium text-amber-100/90">Promos excluidas en esta venta</p>
+            <ul className="flex flex-wrap gap-1.5">
+              {excludedPromotionIds.map((id) => (
+                <li
+                  key={id}
+                  className="flex items-center gap-1 rounded-full border border-amber-700/50 bg-amber-950/40 px-2 py-0.5"
+                >
+                  <span>{promoNameByIdRef.current.get(id) ?? id}</span>
+                  <button
+                    type="button"
+                    className="text-sky-300 hover:underline"
+                    title="Volver a permitir esta promo si aplica"
+                    onClick={() => setExcludedPromotionIds((xs) => xs.filter((x) => x !== id))}
+                  >
+                    ↩
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
         )}
         <div className="space-y-2 border-t border-surface-border pt-3">
           <label className="block text-[11px] text-slate-500">
