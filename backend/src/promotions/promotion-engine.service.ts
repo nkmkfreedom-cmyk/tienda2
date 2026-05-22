@@ -1,6 +1,8 @@
 import { Injectable, BadRequestException } from '@nestjs/common';
 import type { Promotion, PromotionKind, Product } from '.prisma/client';
 import { Decimal } from '@prisma/client/runtime/library';
+import { DateTime } from 'luxon';
+import { appTimeZone } from '../common/time/app-time';
 
 export type CartLineIn = { productId: string; quantity: number };
 
@@ -400,12 +402,14 @@ export class PromotionEngineService {
 }
 
 function scheduleMatches(rule: RuleSchedule, at: Date): boolean {
-  const wd = at.getDay();
-  if (rule.weekdays?.length && !rule.weekdays.includes(wd)) {
+  const z = DateTime.fromJSDate(at, { zone: 'utc' }).setZone(appTimeZone());
+  const wdLuxon = z.weekday;
+  const wdJs = wdLuxon === 7 ? 0 : wdLuxon;
+  if (rule.weekdays?.length && !rule.weekdays.includes(wdJs)) {
     return false;
   }
 
-  const h = at.getHours() + at.getMinutes() / 60;
+  const h = z.hour + z.minute / 60 + z.second / 3600;
   if (typeof rule.hourStart === 'number' && typeof rule.hourEnd === 'number') {
     if (h < rule.hourStart || h >= rule.hourEnd) return false;
   }

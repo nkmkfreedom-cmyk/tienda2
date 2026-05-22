@@ -1,6 +1,7 @@
 import { NestFactory } from '@nestjs/core';
 import { ValidationPipe } from '@nestjs/common';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
+import { appTimeZone } from './common/time/app-time';
 import { AppModule } from './app.module';
 
 async function bootstrap() {
@@ -42,6 +43,6 @@ async function bootstrap() {
   const port = Number(process.env.PORT ?? 4000);
   await app.listen(port);
   // eslint-disable-next-line no-console
-  console.log(`API ${port} | docs /docs`);
+  console.log(`API ${port} | calendario: ${appTimeZone()} | /docs`);
 }
 bootstrap();

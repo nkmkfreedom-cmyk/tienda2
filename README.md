@@ -38,11 +38,49 @@ comenzar/
 
 ---
 
+## Instalación rápida (desarrollo local, SQLite)
+
+Seguir en este orden en **dos terminales** (backend y frontend).
+
+1. **Clonar** el repositorio y entrar a la carpeta del proyecto.
+2. **Backend — variables de entorno**  
+   `cp backend/env.example backend/.env` (o créalo a mano). Ajusta si hace falta `JWT_SECRET`; `DATABASE_URL` por defecto usa `file:./dev.db`. Opcional: `APP_TIMEZONE=America/Bogota` (calendario reportes y promos).
+3. **Backend — dependencias**  
+   `cd backend` → `npm install`
+4. **Backend — Prisma**  
+   `npx prisma generate` → `npx prisma migrate deploy` (aplica migraciones sobre `dev.db` vacío o existente).
+5. **Backend — datos de demostración (opcional)**  
+   `npm run db:seed` (crea sede demo, usuarios y productos; **solo desarrollo**).  
+   Si la base ya tiene datos que quieres borrar del todo y volver a migraciones + seed: `npm run db:reset` (**borra** ventas, movimientos, productos seed, etc.).
+6. **Arrancar la API**  
+   `npm run start:dev` → API en **http://localhost:4000**, Swagger **http://localhost:4000/docs**.
+7. **Frontend — configuración**  
+   Nueva terminal en la raíz del repo: `cd frontend`, `cp env.example .env`. Comprueba `VITE_API_URL=http://localhost:4000`.
+8. **Frontend — dependencias y app**  
+   `npm install` → `npm run dev` → abre **http://localhost:5173**.
+9. **Iniciar sesión**  
+   Tras seed: `admin@tienda.demo` / `Admin123!` y `cajero@tienda.demo` / `Cajero123!` (o las que definiste con `SEED_ADMIN_PASSWORD` / `SEED_CASHIER_PASSWORD` en `.env` antes del seed).
+
+Si `npx prisma generate` falla con **EPERM** en Windows, cierra el proceso del backend que esté usando `query_engine` y vuelve a ejecutar el comando.
+
+---
+
 ## Base de datos
 
 ### Opción rápida (SQLite, sin Docker)
 
 El repo está preparado para desarrollo **local con SQLite**: en `backend/.env` suele tenerse `DATABASE_URL="file:./dev.db"` y en `backend/prisma/schema.prisma` el `provider = "sqlite"`. Migraciones + seed igual que más abajo; no hace falta levantar Postgres.
+
+**Zona horaria de tienda (`APP_TIMEZONE` en `.env`):** valor IANA como `America/Bogota`. Los reportes por **día** y **mes** y las promoción `SCHEDULE_WINDOWS` usan ese calendario y reloj (no dependen de la zona del servidor). Los `createdAt` en base son instantes en UTC; si exportas CSV de ventas, la columna de fecha/hora aparece ya en la zona de la tienda con offset.
+
+**Vaciar datos operativos (ventas, movimientos inventario, caja de turnos, auditoría, productos del seed…) y volver al estado inicial con migraciones + seed:**
+
+```bash
+cd backend
+npm run db:reset
+```
+
+Equivale a `prisma migrate reset --force`.
 
 Para **producción** o equipos que prefieren Postgres + Docker:
 
@@ -65,6 +103,7 @@ DATABASE_URL="postgresql://pos:pos_secret@localhost:5432/pos_db?schema=public"
 JWT_SECRET="cambia-esto-en-produccion-min-32-caracteres"
 JWT_EXPIRES_IN="8h"
 PORT=4000
+APP_TIMEZONE="America/Bogota"
 CORS_ORIGIN="http://localhost:5173"
 ```
 

@@ -3,6 +3,7 @@ import { Decimal } from '@prisma/client/runtime/library';
 import { resolveActiveBranch } from '../common/branch/resolve-branch';
 import type { JwtPayloadUser } from '../common/decorators/current-user.decorator';
 import { PrismaService } from '../prisma/prisma.service';
+import { localCalendarDayBoundsUtc } from '../common/time/app-time';
 
 @Injectable()
 export class DashboardService {
@@ -15,15 +16,12 @@ export class DashboardService {
       explicitBranchId: branchHeader,
     });
 
-    const base = new Date();
-    base.setHours(0, 0, 0, 0);
-    const dayEnd = new Date(base);
-    dayEnd.setDate(dayEnd.getDate() + 1);
+    const { start, end } = localCalendarDayBoundsUtc(undefined);
 
     const whereDay = {
       branchId,
       status: 'COMPLETED' as const,
-      createdAt: { gte: base, lt: dayEnd },
+      createdAt: { gte: start, lt: end },
     };
 
     const salesAgg = await this.prisma.sale.aggregate({

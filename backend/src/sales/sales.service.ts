@@ -7,6 +7,11 @@ import type { Prisma } from '.prisma/client';
 import { Decimal } from '@prisma/client/runtime/library';
 import { resolveActiveBranch } from '../common/branch/resolve-branch';
 import type { JwtPayloadUser } from '../common/decorators/current-user.decorator';
+import {
+  formatInstantInAppZone,
+  localCalendarDayBoundsUtc,
+  localMonthBoundsUtcFromYm,
+} from '../common/time/app-time';
 import { PrismaService } from '../prisma/prisma.service';
 import { PromotionEngineService } from '../promotions/promotion-engine.service';
 import type { CreateSaleDto } from './dto/create-sale.dto';
@@ -221,15 +226,19 @@ export class SalesService {
 
   async reportDaily(branchHeader: string | null, user: JwtPayloadUser, isoDay?: string) {
     const { branchId } = await this.branch(branchHeader, user);
-    const base = isoDay ? new Date(isoDay) : new Date();
-    base.setHours(0, 0, 0, 0);
-    const end = new Date(base);
-    end.setDate(end.getDate() + 1);
+    let bounds: { start: Date; end: Date; calendarDate: string };
+    try {
+      bounds = localCalendarDayBoundsUtc(isoDay);
+    } catch {
+      throw new BadRequestException('Fecha inválida (usa YYYY-MM-DD del calendario de la tienda)');
+    }
+
+    const { start, end, calendarDate } = bounds;
 
     const where = {
       branchId,
       status: 'COMPLETED' as const,
-      createdAt: { gte: base, lt: end },
+      createdAt: { gte: start, lt: end },
     };
 
     const agg = await this.prisma.sale.aggregate({
@@ -257,7 +266,8 @@ export class SalesService {
 
     return {
       branchId,
-      date: base.toISOString(),
+      /** Día calendario agrupado (YYYY-MM-DD) según zona APP_TIMEZONE. */
+      date: calendarDate,
       totals: agg,
       topProducts: topProducts.map((r) => ({
         productId: r.productId,
@@ -270,12 +280,14 @@ export class SalesService {
 
   async reportMonthly(branchHeader: string | null, user: JwtPayloadUser, ym: string) {
     const { branchId } = await this.branch(branchHeader, user);
-    const m = /^(\d{4})-(\d{2})$/.exec(ym);
-    if (!m) throw new BadRequestException('Usa formato YYYY-MM');
-    const y = Number(m[1]);
-    const mo = Number(m[2]);
-    const start = new Date(y, mo - 1, 1);
-    const end = new Date(y, mo, 1);
+    if (!/^(\d{4})-(\d{2})$/.exec(ym)) throw new BadRequestException('Usa formato YYYY-MM');
+    let start: Date;
+    let end: Date;
+    try {
+      ({ start, end } = localMonthBoundsUtcFromYm(ym));
+    } catch {
+      throw new BadRequestException('Mes inválido');
+    }
 
     const whereSale = {
       branchId,
@@ -294,12 +306,14 @@ export class SalesService {
 
   async exportCsvMonth(branchHeader: string | null, user: JwtPayloadUser, ym: string): Promise<string> {
     const { branchId } = await this.branch(branchHeader, user);
-    const m = /^(\d{4})-(\d{2})$/.exec(ym);
-    if (!m) throw new BadRequestException('Usa formato YYYY-MM');
-    const y = Number(m[1]);
-    const mo = Number(m[2]);
-    const start = new Date(y, mo - 1, 1);
-    const end = new Date(y, mo, 1);
+    if (!/^(\d{4})-(\d{2})$/.exec(ym)) throw new BadRequestException('Usa formato YYYY-MM');
+    let start: Date;
+    let end: Date;
+    try {
+      ({ start, end } = localMonthBoundsUtcFromYm(ym));
+    } catch {
+      throw new BadRequestException('Mes inválido');
+    }
 
     const rows = await this.prisma.sale.findMany({
       where: { branchId, status: 'COMPLETED', createdAt: { gte: start, lt: end } },
@@ -312,10 +326,10 @@ export class SalesService {
         _count: { select: { items: true } },
       },
     });
-    const out: string[] = ['id;fechaISO;total;ganancia;lineas'];
+    const out: string[] = ['id;fechaHoraTiendaISO;total;ganancia;lineas'];
     for (const s of rows) {
       out.push(
-        `${s.id};${s.createdAt.toISOString()};${s.total};${s.profit};${s._count.items}`,
+        `${s.id};${formatInstantInAppZone(s.createdAt)};${s.total};${s.profit};${s._count.items}`,
       );
     }
     return out.join('\n');
