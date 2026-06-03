@@ -116,6 +116,8 @@ model Product {
   stock      Decimal @default(0)
   unit       ProductUnit  @default(UNIT)
   brand      String?
+  /** Ruta pública relativa, p. ej. /uploads/products/{id}.jpg */
+  imageUrl   String?
   categoryId String?
   category   Category?    @relation(fields: [categoryId], references: [id], onDelete: SetNull)
   active     Boolean      @default(true)

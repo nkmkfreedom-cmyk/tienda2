@@ -8,9 +8,13 @@
   Patch,
   Post,
   Query,
+  UploadedFile,
   UseGuards,
+  UseInterceptors,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { ApiBearerAuth, ApiBody, ApiConsumes, ApiTags } from '@nestjs/swagger';
+import { memoryStorage } from 'multer';
 import { Role } from '../common/constants/role';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../common/guards/roles.guard';
@@ -20,6 +24,7 @@ import type { JwtPayloadUser } from '../common/decorators/current-user.decorator
 import { ProductsService } from './products.service';
 import { CreateProductDto } from './dto/create-product.dto';
 import { UpdateProductDto } from './dto/update-product.dto';
+import { PRODUCT_IMAGE_MAX_BYTES } from './product-image.util';
 
 @ApiTags('products')
 @ApiBearerAuth()
@@ -72,6 +77,40 @@ export class ProductsController {
     @Body() dto: UpdateProductDto,
   ) {
     return this.products.update(id, dto, branchHeader ?? null, user);
+  }
+
+  @Roles(Role.ADMIN)
+  @Post(':id/image')
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({
+    schema: {
+      type: 'object',
+      properties: { image: { type: 'string', format: 'binary' } },
+    },
+  })
+  @UseInterceptors(
+    FileInterceptor('image', {
+      storage: memoryStorage(),
+      limits: { fileSize: PRODUCT_IMAGE_MAX_BYTES },
+    }),
+  )
+  uploadImage(
+    @Param('id') id: string,
+    @UploadedFile() file: Express.Multer.File | undefined,
+    @Headers('x-branch-id') branchHeader: string | undefined,
+    @CurrentUser() user: JwtPayloadUser,
+  ) {
+    return this.products.uploadImage(id, file, branchHeader ?? null, user);
+  }
+
+  @Roles(Role.ADMIN)
+  @Delete(':id/image')
+  removeImage(
+    @Param('id') id: string,
+    @Headers('x-branch-id') branchHeader: string | undefined,
+    @CurrentUser() user: JwtPayloadUser,
+  ) {
+    return this.products.removeImage(id, branchHeader ?? null, user);
   }
 
   @Roles(Role.ADMIN)

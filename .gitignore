@@ -10,3 +10,4 @@ coverage/
 .vscode/
 backend/prisma/*.db
 backend/prisma/*.db-journal
+backend/uploads/

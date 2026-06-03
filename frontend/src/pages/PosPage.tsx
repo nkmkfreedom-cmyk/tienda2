@@ -9,6 +9,7 @@ import {
 import { apiJson } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { decimalishToNumber, formatMoney, moneyInputNumber, roundMoney2 } from '../lib/money';
+import { ProductThumb } from '../lib/product-image';
 import { printSaleTicket, type PrintableSaleLike } from '../lib/ticket-print';
 
 const PAY_KINDS = ['CASH', 'CARD', 'TRANSFER'] as const;
@@ -71,6 +72,7 @@ type ProductLite = {
   name: string;
   salePrice: unknown;
   stock: unknown;
+  imageUrl?: string | null;
 };
 
 type CartLine = {
@@ -78,6 +80,7 @@ type CartLine = {
   name: string;
   sku: string;
   barcode: string | null;
+  imageUrl: string | null;
   salePriceShow: string;
   stockQty: number;
   quantity: number;
@@ -103,8 +106,35 @@ type CashShiftRow = {
   openedBy: { email: string; fullName: string | null };
 };
 
+function normalizeScanCode(raw: string): string {
+  return raw.trim().replace(/[\r\n\t]/g, '');
+}
+
+/** Coincidencia de código de barras tolerando ceros a la izquierda (EAN/UPC). */
+function barcodesMatch(stored: string | null | undefined, query: string): boolean {
+  if (!stored) return false;
+  const a = normalizeScanCode(stored);
+  const b = normalizeScanCode(query);
+  if (!a || !b) return false;
+  if (a === b) return true;
+  const strip = (s: string) => s.replace(/^0+/, '') || '0';
+  return strip(a) === strip(b);
+}
+
+function pickProductForQuery(list: ProductLite[], q: string): ProductLite | null {
+  if (!list.length) return null;
+  const exactBarcode = list.find((p) => barcodesMatch(p.barcode, q));
+  if (exactBarcode) return exactBarcode;
+  const nq = normalizeScanCode(q);
+  const exactSku = list.find((p) => normalizeScanCode(p.sku) === nq);
+  if (exactSku) return exactSku;
+  if (list.length === 1) return list[0]!;
+  return null;
+}
+
 async function fetchProductQuery(q: string, token: string, branch: string): Promise<ProductLite[]> {
-  const qq = encodeURIComponent(q.trim());
+  const qq = encodeURIComponent(normalizeScanCode(q));
+  if (!qq) return [];
   return apiJson<ProductLite[]>(`/products?q=${qq}`, { method: 'GET' }, branch, token);
 }
 
@@ -158,6 +188,7 @@ export function PosPage() {
   const [error, setError] = useState<string | null>(null);
   const [lastCheckout, setLastCheckout] = useState<CompletedCheckout | null>(null);
   const searchRef = useRef<HTMLInputElement>(null);
+  const queryLiveRef = useRef('');
 
   const [shift, setShift] = useState<CashShiftRow | null | undefined>(undefined);
   const [shiftBusy, setShiftBusy] = useState(false);
@@ -227,6 +258,7 @@ export function PosPage() {
             name: p.name,
             sku: p.sku,
             barcode: p.barcode,
+            imageUrl: p.imageUrl ?? null,
             salePriceShow,
             stockQty: stock,
             quantity: 1,
@@ -247,8 +279,8 @@ export function PosPage() {
     setError(null);
   }, []);
 
-  const addByEnter = useCallback(async () => {
-    const q = query.trim();
+  const addByEnter = useCallback(async (rawQuery?: string) => {
+    const q = normalizeScanCode(rawQuery ?? queryLiveRef.current ?? query);
     if (!q || !token || !activeBranchId) return;
     setSearchBusy(true);
     setError(null);
@@ -258,12 +290,12 @@ export function PosPage() {
         setError('Sin coincidencias');
         return;
       }
-      const exactBarcode = list.find((p) => p.barcode && p.barcode === q);
-      const exactSku = list.find((p) => p.sku === q);
-      if (exactBarcode || exactSku || list.length === 1) {
-        addProduct((exactBarcode ?? exactSku ?? list[0])!);
+      const picked = pickProductForQuery(list, q);
+      if (picked) {
+        addProduct(picked);
         setHits([]);
         setQuery('');
+        queryLiveRef.current = '';
         return;
       }
       setHits(list);
@@ -277,7 +309,7 @@ export function PosPage() {
 
   useEffect(() => {
     let cancelled = false;
-    const trimmed = query.trim();
+    const trimmed = normalizeScanCode(query);
 
     const shouldSearch = !!(token && activeBranchId && trimmed);
     const delay = shouldSearch ? 260 : 0;
@@ -519,6 +551,7 @@ export function PosPage() {
       setLastCheckout(sale);
       setCart([]);
       setQuery('');
+      queryLiveRef.current = '';
       setHits([]);
       setPaymentLines([newPayRow()]);
       setManualDiscountStr('0');
@@ -625,7 +658,11 @@ export function PosPage() {
             autoComplete="off"
             className="min-w-[200px] flex-1 rounded border border-surface-border bg-surface-raised px-3 py-2 text-white placeholder:text-slate-600 focus:border-accent focus:outline-none"
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => {
+              const v = normalizeScanCode(e.target.value);
+              queryLiveRef.current = v;
+              setQuery(v);
+            }}
           />
           <button
             type="submit"
@@ -640,23 +677,29 @@ export function PosPage() {
           un campo.
         </p>
         {hits.length > 0 && (
-          <ul className="max-h-48 overflow-auto rounded border border-surface-border bg-surface-raised text-sm">
+          <ul className="max-h-56 overflow-auto rounded border border-surface-border bg-surface-raised text-sm">
             {hits.map((p) => (
               <li key={p.id}>
                 <button
                   type="button"
-                  className="flex w-full justify-between gap-2 px-3 py-2 text-left hover:bg-white/5"
+                  className="flex w-full items-center gap-3 px-3 py-2 text-left hover:bg-white/5"
                   onClick={() => {
                     addProduct(p);
                     setQuery('');
+                    queryLiveRef.current = '';
                     setHits([]);
                     setError(null);
                   }}
                 >
-                  <span className="truncate text-slate-200">{p.name}</span>
-                  <span className="shrink-0 text-slate-500">
-                    {formatMoney(p.salePrice)} · SKU {p.sku}
-                  </span>
+                  <ProductThumb imageUrl={p.imageUrl} alt={p.name} size="sm" />
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate font-medium text-slate-200">{p.name}</div>
+                    <div className="text-[11px] text-slate-500">
+                      SKU {p.sku}
+                      {p.barcode ? ` · Cód. ${p.barcode}` : ''}
+                    </div>
+                  </div>
+                  <span className="shrink-0 tabular-nums text-slate-300">{formatMoney(p.salePrice)}</span>
                 </button>
               </li>
             ))}
@@ -666,6 +709,7 @@ export function PosPage() {
           <table className="min-w-full text-left text-sm">
             <thead className="bg-surface-raised text-xs uppercase text-slate-500">
               <tr>
+                <th className="w-14 px-2 py-2" />
                 <th className="px-3 py-2">Artículo</th>
                 <th className="w-28 px-2 py-2">P. unit.</th>
                 <th className="w-36 px-2 py-2">Cant.</th>
@@ -675,16 +719,22 @@ export function PosPage() {
             <tbody className="divide-y divide-surface-border">
               {!cart.length && (
                 <tr>
-                  <td colSpan={4} className="px-3 py-8 text-center text-slate-500">
+                  <td colSpan={5} className="px-3 py-8 text-center text-slate-500">
                     Carrito vacío
                   </td>
                 </tr>
               )}
               {cart.map((line) => (
                 <tr key={line.productId} className="bg-surface">
+                  <td className="px-2 py-2">
+                    <ProductThumb imageUrl={line.imageUrl} alt={line.name} size="md" />
+                  </td>
                   <td className="px-3 py-2">
                     <div className="font-medium text-slate-100">{line.name}</div>
                     <div className="text-[11px] text-slate-500">SKU {line.sku}</div>
+                    <div className="text-[11px] text-slate-500">
+                      Cód. barras {line.barcode ?? '—'}
+                    </div>
                   </td>
                   <td className="px-2 py-2 tabular-nums text-slate-400">{line.salePriceShow}</td>
                   <td className="px-2 py-2">

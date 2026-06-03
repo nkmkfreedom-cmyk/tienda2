@@ -143,3 +143,22 @@ export async function fetchBranches(token: string): Promise<BranchRow[]> {
   return apiJson<BranchRow[]>('/branches', { method: 'GET' }, null, token)
 
 }
+
+export async function uploadProductImage(
+  productId: string,
+  file: File,
+  branchIdEffective: string | null,
+  token: string | null,
+): Promise<void> {
+  const fd = new FormData()
+  fd.append('image', file)
+  await apiJson(`/products/${productId}/image`, { method: 'POST', body: fd }, branchIdEffective, token)
+}
+
+export async function deleteProductImage(
+  productId: string,
+  branchIdEffective: string | null,
+  token: string | null,
+): Promise<void> {
+  await apiJson(`/products/${productId}/image`, { method: 'DELETE' }, branchIdEffective, token)
+}

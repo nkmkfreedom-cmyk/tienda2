@@ -1,7 +1,8 @@
 import { type FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
-import { apiJson } from '../api/client';
+import { apiJson, deleteProductImage, uploadProductImage } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { formatDecimalCo, formatMoney, parseColDecimal } from '../lib/money';
+import { ProductThumb, productImageSrc } from '../lib/product-image';
 
 const UNITS = ['UNIT', 'KG', 'LITER', 'PACK', 'BOX'] as const;
 type ProductUnit = (typeof UNITS)[number];
@@ -21,6 +22,7 @@ type ProductAdmin = {
   stock: unknown;
   unit: string;
   brand: string | null;
+  imageUrl?: string | null;
   categoryId: string | null;
   category?: { id: string; name: string } | null;
   active: boolean;
@@ -173,6 +175,9 @@ export function InventoryAdminPage() {
   const [renameBuf, setRenameBuf] = useState('');
   const [sheet, setSheet] = useState<SheetState>(null);
   const [form, setForm] = useState<FormFields>(emptyForm());
+  const [imageFile, setImageFile] = useState<File | null>(null);
+  const [imagePreview, setImagePreview] = useState<string | null>(null);
+  const [removeImage, setRemoveImage] = useState(false);
   const [lowStockRows, setLowStockRows] = useState<ProductAdmin[]>([]);
   const [movements, setMovements] = useState<MovementRow[]>([]);
   const [movementFilterProductId, setMovementFilterProductId] = useState('');
@@ -323,10 +328,20 @@ export function InventoryAdminPage() {
     };
   }, [reloadAll]);
 
+  function resetImageState(existingUrl?: string | null) {
+    setImageFile(null);
+    setRemoveImage(false);
+    setImagePreview(productImageSrc(existingUrl ?? null));
+  }
+
   function openProductSheet(next: Exclude<SheetState, null>) {
     setMovementModal(false);
     setSheet(next);
-
+    if (next.mode === 'create') {
+      resetImageState(null);
+    } else {
+      resetImageState(next.row.imageUrl);
+    }
   }
 
 
@@ -414,7 +429,15 @@ export function InventoryAdminPage() {
         if (bc) body.barcode = bc;
         if (bid) body.brand = bid;
         if (cat) body.categoryId = cat;
-        await apiJson('/products', { method: 'POST', body: JSON.stringify(body) }, activeBranchId, token);
+        const created = await apiJson<{ id: string }>(
+          '/products',
+          { method: 'POST', body: JSON.stringify(body) },
+          activeBranchId,
+          token,
+        );
+        if (imageFile) {
+          await uploadProductImage(created.id, imageFile, activeBranchId, token);
+        }
       } else {
         body.barcode = bc || null;
         body.brand = bid || null;
@@ -425,6 +448,11 @@ export function InventoryAdminPage() {
           activeBranchId,
           token,
         );
+        if (removeImage && sheet.row.imageUrl) {
+          await deleteProductImage(sheet.row.id, activeBranchId, token);
+        } else if (imageFile) {
+          await uploadProductImage(sheet.row.id, imageFile, activeBranchId, token);
+        }
       }
       setSheet(null);
       await reloadAll();
@@ -682,10 +710,7 @@ export function InventoryAdminPage() {
             className="rounded bg-emerald-600 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-500 disabled:opacity-40"
             onClick={() => {
               openProductSheet({ mode: 'create' });
-
-
               setForm(emptyForm());
-
             }}
           >
             Nuevo producto
@@ -712,6 +737,7 @@ export function InventoryAdminPage() {
           <table className="min-w-full text-left text-sm">
             <thead className="border-b border-surface-border bg-surface-raised text-xs uppercase tracking-wide text-slate-500">
               <tr>
+                <th className="w-14 px-2 py-2" />
                 <th className="px-3 py-2">SKU</th>
                 <th className="px-3 py-2">Nombre</th>
                 <th className="px-3 py-2">Código</th>
@@ -725,7 +751,7 @@ export function InventoryAdminPage() {
             <tbody className="divide-y divide-surface-border">
               {!products.length && (
                 <tr>
-                  <td colSpan={8} className="px-3 py-8 text-center text-slate-500">
+                  <td colSpan={9} className="px-3 py-8 text-center text-slate-500">
                     Sin resultados para este filtro.
                   </td>
                 </tr>
@@ -735,6 +761,9 @@ export function InventoryAdminPage() {
                   key={p.id}
                   className={p.active ? 'bg-surface' : 'bg-surface/70 opacity-80'}
                 >
+                  <td className="px-2 py-2">
+                    <ProductThumb imageUrl={p.imageUrl} alt={p.name} size="sm" />
+                  </td>
                   <td className="max-w-[7rem] truncate px-3 py-2 font-mono text-xs text-slate-300">{p.sku}</td>
                   <td className="px-3 py-2 text-slate-100">{p.name}</td>
                   <td className="px-3 py-2 font-mono text-xs text-slate-400">{p.barcode ?? '—'}</td>
@@ -906,6 +935,49 @@ export function InventoryAdminPage() {
                     className="mt-1 w-full rounded border border-surface-border bg-surface px-2 py-2 text-white"
                   />
                 </label>
+                <div className="rounded border border-surface-border bg-surface p-3">
+                  <p className="mb-2 text-xs text-slate-400">Imagen del producto</p>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <ProductThumb
+                      imageUrl={removeImage ? null : imagePreview}
+                      alt={form.name || 'Vista previa'}
+                      size="lg"
+                    />
+                    <div className="flex min-w-[10rem] flex-1 flex-col gap-2">
+                      <input
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp,image/gif"
+                        className="text-xs text-slate-400 file:mr-2 file:rounded file:border-0 file:bg-sky-600 file:px-2 file:py-1 file:text-xs file:text-white"
+                        onChange={(e) => {
+                          const file = e.target.files?.[0] ?? null;
+                          setImageFile(file);
+                          setRemoveImage(false);
+                          if (file) {
+                            setImagePreview(URL.createObjectURL(file));
+                          } else if (sheet.mode === 'edit') {
+                            setImagePreview(productImageSrc(sheet.row.imageUrl));
+                          } else {
+                            setImagePreview(null);
+                          }
+                        }}
+                      />
+                      <p className="text-[10px] text-slate-600">JPG, PNG, WebP o GIF · máx. 2 MB</p>
+                      {(imagePreview || (sheet.mode === 'edit' && sheet.row.imageUrl && !removeImage)) && (
+                        <button
+                          type="button"
+                          className="self-start text-xs text-rose-400 hover:underline"
+                          onClick={() => {
+                            setImageFile(null);
+                            setRemoveImage(true);
+                            setImagePreview(null);
+                          }}
+                        >
+                          Quitar imagen
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
                 <div className="grid grid-cols-2 gap-2">
                   <label className="block text-xs text-slate-400">
                     Precio venta *
